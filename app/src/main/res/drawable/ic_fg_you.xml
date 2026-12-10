@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The book shape used by every preset-colored icon: the app icon is always
+     a book, and only the background color follows the selected color preset. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- open book -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M54,42C48,37.5 40,35.5 32,36.5L32,71C40,70 48,72 54,76.5C60,72 68,70 76,71L76,36.5C68,35.5 60,37.5 54,42ZM54,46.5C58.5,43.2 64,41.7 69,42.2L69,66.5C64,66 58.5,67.4 54,70.2C49.5,67.4 44,66 39,66.5L39,42.2C44,41.7 49.5,43.2 54,46.5Z" />
+    <!-- spine -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M52,46L52,71L56,71L56,46Z" />
+</vector>

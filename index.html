@@ -149,9 +149,11 @@ button, [role="button"], .viewport, .progress, input[type=range], input[type=col
 .card .del:hover{ background:var(--surface-3); opacity:1; }
 .card .del svg{ width:17px; height:17px; }
 
+/* the single import control: Material 3 standard FAB (56dp, 16px radius) */
 .fab{
-  position:absolute; right:20px; bottom:26px; width:56px; height:56px;
-  border:0; border-radius:18px; background:var(--primary); color:var(--on-primary);
+  position:absolute; right:20px; width:56px; height:56px;
+  bottom:calc(26px + env(safe-area-inset-bottom, 0px));
+  border:0; border-radius:16px; background:var(--primary); color:var(--on-primary);
   display:grid; place-items:center; cursor:pointer; z-index:10;
   box-shadow:0 6px 16px var(--shadow); transition:transform .12s;
 }
@@ -165,7 +167,6 @@ button, [role="button"], .viewport, .progress, input[type=range], input[type=col
 .empty svg{ width:64px; height:64px; fill:var(--outline); }
 .empty h2{ margin:0; font-size:19px; color:var(--on-surface); font-weight:600; }
 .empty p{ margin:0; font-size:14px; max-width:340px; line-height:1.5; }
-.empty .btn-filled{ width:auto; padding:12px 30px; margin-top:6px; }
 /* ============================== reader ============================== */
 .reader-shell{
   flex:1; min-height:0; width:100%; max-width:880px; margin:0 auto;
@@ -405,9 +406,6 @@ input[type=color]{
       <svg viewBox="0 0 24 24"><path d="M21 5c-1.11-.35-2.33-.5-3.5-.5-1.95 0-4.05.4-5.5 1.5-1.45-1.1-3.55-1.5-5.5-1.5S2.45 4.9 1 6v14.65c0 .25.25.5.5.5.1 0 .15-.05.25-.05C3.1 20.45 5.05 20 6.5 20c1.95 0 4.05.4 5.5 1.5 1.35-.85 3.8-1.5 5.5-1.5 1.65 0 3.35.3 4.75 1.05.1.05.15.05.25.05.25 0 .5-.25.5-.5V6c-.6-.45-1.25-.75-2-1zm0 13.5c-1.1-.35-2.3-.5-3.5-.5-1.7 0-4.15.65-5.5 1.5V8c1.35-.85 3.8-1.5 5.5-1.5 1.2 0 2.4.15 3.5.5v11.5z"/></svg>
       <span>Material Reader</span>
     </div>
-    <button class="icon-btn" id="btn-import-top" aria-label="Import book" title="Import book">
-      <svg viewBox="0 0 24 24"><path d="M9 16h6v-6h4l-7-7-7 7h4v6zm-4 2h14v2H5v-2z"/></svg>
-    </button>
     <button class="icon-btn" id="btn-settings-lib" aria-label="Settings" title="Settings">
       <svg viewBox="0 0 24 24"><path d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58c.18-.14.23-.41.12-.61l-1.92-3.32c-.12-.22-.37-.29-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54c-.04-.24-.24-.41-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58c-.18.14-.23.41-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z"/></svg>
     </button>
@@ -418,7 +416,6 @@ input[type=color]{
       <svg viewBox="0 0 24 24"><path d="M21 5c-1.11-.35-2.33-.5-3.5-.5-1.95 0-4.05.4-5.5 1.5-1.45-1.1-3.55-1.5-5.5-1.5S2.45 4.9 1 6v14.65c0 .25.25.5.5.5.1 0 .15-.05.25-.05C3.1 20.45 5.05 20 6.5 20c1.95 0 4.05.4 5.5 1.5 1.35-.85 3.8-1.5 5.5-1.5 1.65 0 3.35.3 4.75 1.05.1.05.15.05.25.05.25 0 .5-.25.5-.5V6c-.6-.45-1.25-.75-2-1zm0 13.5c-1.1-.35-2.3-.5-3.5-.5-1.7 0-4.15.65-5.5 1.5V8c1.35-.85 3.8-1.5 5.5-1.5 1.2 0 2.4.15 3.5.5v11.5z"/></svg>
       <h2>No books yet</h2>
       <p>Import a .txt, .fb2, .epub or .pdf file to start reading. Your library, bookmarks and reading position are saved in the browser.</p>
-      <button class="btn-filled" id="btn-import-empty">Import a book</button>
     </div>
   </main>
   <button class="fab" id="fab" aria-label="Import book">
@@ -1677,8 +1674,6 @@ function bind(){
   const fileInput = $('#file-input');
   const pickFiles = () => fileInput.click();
   $('#fab').addEventListener('click', pickFiles);
-  $('#btn-import-top').addEventListener('click', pickFiles);
-  $('#btn-import-empty').addEventListener('click', pickFiles);
   fileInput.addEventListener('change', () => {
     if (fileInput.files.length) Importer.importFiles(Array.from(fileInput.files));
     fileInput.value = '';

@@ -16,9 +16,17 @@
   - Swipe or tap to turn pages (drag the page with your finger)
   - Built-in TTS: speed 0.5–2.0×, live sentence highlight
   - Telegram Mini App glue: ready/expand, swipe lock, theme colors, BackButton
+  - Installable PWA: manifest + service worker (offline reading), iOS
+    "Add to Home Screen" supported
   Open index.html in any modern browser. Internet is needed once for the
   CDNs + Lora webfont (plain .txt reading works offline too).
 -->
+<link rel="manifest" href="./manifest.json">
+<meta name="theme-color" content="#4CAF50">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Material Reader">
+<link rel="apple-touch-icon" href="./icon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Lora:ital,wght@0,400;0,600;1,400&display=swap" rel="stylesheet">
@@ -87,8 +95,12 @@ button, [role="button"], .viewport, .progress, input[type=range], input[type=col
 @keyframes fade-in{ from{ opacity:0 } to{ opacity:1 } }
 
 .topbar{
-  flex:none; height:64px; display:flex; align-items:center; gap:6px;
-  padding:0 10px; background:var(--surface); position:relative; z-index:5;
+  /* iOS standalone (black-translucent) puts the status bar over the page —
+     safe-area padding keeps the buttons visible; 0 everywhere else */
+  flex:none; min-height:64px; display:flex; align-items:center; gap:6px;
+  padding:0 10px;
+  padding-top:env(safe-area-inset-top, 0px);
+  background:var(--surface); position:relative; z-index:5;
   box-shadow:0 1px 3px var(--shadow);
 }
 .brand{ display:flex; align-items:center; gap:10px; padding-left:6px; flex:1;
@@ -1849,6 +1861,20 @@ Settings.apply();
 TTS.init();
 bind();
 Library.render();
+
+/* ------------------------------ PWA ------------------------------
+ * Register the service worker on load so the app shell installs for
+ * offline use. Skipped on file:// (and any other non-http(s) scheme),
+ * where service workers are not allowed — the plain local demo just
+ * keeps working without one.
+ * ---------------------------------------------------------------- */
+window.addEventListener('load', () => {
+  if (!('serviceWorker' in navigator)) return;
+  if (location.protocol !== 'http:' && location.protocol !== 'https:') return;
+  navigator.serviceWorker.register('./sw.js').catch(() => {
+    /* private mode / disabled storage — PWA install is optional */
+  });
+});
 </script>
 </body>
 </html>

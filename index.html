@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="light" data-accent="indigo" data-font="sans" data-align="left">
+<html lang="en" data-theme="light" data-accent="indigo" data-font="sans" data-align="left" data-hyphens="on">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -9,10 +9,12 @@
   - Import .txt / .fb2 / .epub / .pdf (JSZip + pdf.js from CDN, DOMParser for XML/XHTML)
   - Books, progress and bookmarks persist in IndexedDB (localStorage fallback)
   - Paginated pages via CSS multi-column layout (no vertical scrolling)
-  - Light / Dark / Sepia themes + Indigo / Green / Teal accents
-  - Typography sheet: Sans / Serif / Lora / Mono, size, spacing, Left/Justify
+  - System (auto) / Light / Dark / Sepia themes + Indigo / Green / Teal accents
+  - Typography sheet: Sans / Serif / Lora / Mono, size, spacing, Left/Justify,
+    hyphenation toggle, custom text / page background colors
   - Bookmarks: tap the top-bar icon or long-press the page; hold the icon for the list
-  - Built-in TTS with window.speechSynthesis
+  - Swipe or tap to turn pages (drag the page with your finger)
+  - Built-in TTS: speed 0.5–2.0×, live sentence highlight
   - Telegram Mini App glue: ready/expand, swipe lock, theme colors, BackButton
   Open index.html in any modern browser. Internet is needed once for the
   CDNs + Lora webfont (plain .txt reading works offline too).
@@ -73,6 +75,12 @@ body{
 [hidden]{ display:none !important; }
 button{ font:inherit; color:inherit; }
 svg{ width:22px; height:22px; fill:currentColor; display:block; }
+/* Material You feel: no blue/gray tap flashes and no stray text selection
+   on controls, cards and the page (text selection is not a feature) */
+button, [role="button"], .viewport, .progress, input[type=range], input[type=color]{
+  -webkit-tap-highlight-color:transparent;
+  -webkit-user-select:none; user-select:none;
+}
 
 .screen{ display:flex; flex-direction:column; height:100vh; height:100dvh;
   animation:fade-in .16s ease; }
@@ -163,20 +171,30 @@ svg{ width:22px; height:22px; fill:currentColor; display:block; }
 
 .viewport{
   flex:1; min-height:0; overflow:hidden; position:relative;
-  background:var(--bg); cursor:pointer; user-select:text;
+  background:var(--bg); cursor:pointer;
+  -webkit-touch-callout:none;        /* no iOS callout on page hold */
+  touch-action:pan-y;                /* horizontal swipes are ours */
 }
 .flow{
   position:relative; height:100%; padding-top:12px;
   column-gap:0; column-width:100%;
   font-family:var(--reader-font); font-size:var(--fs); line-height:var(--lh);
-  color:var(--on-surface); overflow-wrap:break-word;
+  color:var(--reader-text, var(--on-surface)); overflow-wrap:break-word;
   will-change:transform; transform:translateX(0);
   transition:transform .30s cubic-bezier(.2,0,0,1);
 }
 .flow p{ margin:0 0 .8em; padding:0 18px; }
-html[data-align="justify"] .flow{ text-align:justify; hyphens:auto; -webkit-hyphens:auto; }
-html[data-align="left"] .flow{ text-align:left; hyphens:none; -webkit-hyphens:none; }
+html[data-align="justify"] .flow{ text-align:justify; }
+html[data-align="left"] .flow{ text-align:left; }
+/* Hyphenation (settings toggle): hyphens:auto + the book's language on
+   #flow — justified lines get real hyphens instead of big word gaps */
+html[data-hyphens="on"] .flow{ hyphens:auto; -webkit-hyphens:auto; }
+html[data-hyphens="off"] .flow{ hyphens:none; -webkit-hyphens:none; }
 .flow p.tts-active{ background:var(--primary-container); border-radius:8px; }
+.flow span.tts-chunk-active{
+  background:var(--primary); color:var(--on-primary); border-radius:4px;
+  box-decoration-break:clone; -webkit-box-decoration-break:clone;
+}
 
 .bottombar{
   flex:none; background:var(--surface); box-shadow:0 -1px 3px var(--shadow);
@@ -288,6 +306,40 @@ input[type=range]{
 .list-item .t.stack small{ font-size:12px; color:var(--on-var); }
 .sheet .hint{ margin:14px 0 4px; font-size:14px; color:var(--on-var); text-align:center; }
 
+/* switch row (Material You) */
+.switch-row{ display:flex; align-items:center; justify-content:space-between; gap:16px; }
+.switch-row .st{ display:flex; flex-direction:column; gap:2px; min-width:0; }
+.switch-row .st b{ font-size:14.5px; font-weight:600; }
+.switch-row .st small{ font-size:12.5px; color:var(--on-var); line-height:1.35; }
+.switch{
+  position:relative; flex:none; width:52px; height:32px; padding:0;
+  border-radius:16px; border:2px solid var(--outline); background:var(--surface-3);
+  cursor:pointer; transition:background .16s, border-color .16s;
+}
+.switch i{
+  position:absolute; top:50%; left:5px; width:16px; height:16px;
+  border-radius:50%; background:var(--outline); transform:translateY(-50%);
+  transition:left .18s cubic-bezier(.2,0,0,1), width .18s, background .16s;
+}
+.switch[aria-checked="true"]{ background:var(--primary); border-color:var(--primary); }
+.switch[aria-checked="true"] i{ left:27px; width:18px; height:18px; background:var(--on-primary); }
+
+/* color presets + custom pickers */
+.swatch .dot{ width:20px; height:20px; border:1px solid rgba(0,0,0,.20); }
+.color-row{ display:flex; align-items:center; gap:10px; margin-top:10px;
+  font-size:13px; color:var(--on-var); }
+input[type=color]{
+  width:52px; height:34px; padding:3px; border:1px solid var(--outline);
+  border-radius:9px; background:transparent; cursor:pointer;
+}
+
+/* TTS player: speech-rate row in the bottom bar */
+.tts-speed{ display:flex; align-items:center; gap:12px; padding:6px 14px 2px; }
+.tts-speed .lbl{ font-size:12.5px; font-weight:600; color:var(--on-var); flex:none; }
+.tts-speed input[type=range]{ flex:1; min-width:0; }
+.tts-speed output{ font-size:12.5px; font-weight:600; color:var(--on-surface);
+  width:46px; text-align:right; font-variant-numeric:tabular-nums; }
+
 /* toast */
 .toast{
   position:fixed; left:50%; bottom:104px; z-index:99; max-width:86vw;
@@ -306,6 +358,32 @@ input[type=range]{
   *{ animation:none !important; transition:none !important; }
 }
 </style>
+<script>
+/* pre-paint theme: apply the saved theme before the first frame so a
+   dark / system user never sees a white flash (mirrors Settings.apply) */
+(function(){
+  try {
+    var d = JSON.parse(localStorage.getItem('mr-settings') || '{}');
+    var t = d.theme || 'system';
+    if (t === 'system'){
+      var w = window.Telegram && window.Telegram.WebApp;
+      var cs = (w && w.platform !== 'unknown') ? w.colorScheme : null;
+      t = (cs === 'dark' || cs === 'light') ? cs
+        : ((window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches)
+            ? 'dark' : 'light');
+    }
+    var el = document.documentElement;
+    el.dataset.theme = t;
+    if (d.accent) el.dataset.accent = d.accent;
+    if (d.font) el.dataset.font = d.font;
+    var st = el.style;
+    if (d.textColor) st.setProperty('--reader-text', d.textColor);
+    if (d.pageBg) st.setProperty('--bg', d.pageBg);
+    if (d.size) st.setProperty('--fs', d.size + 'px');
+    if (d.lh) st.setProperty('--lh', String(d.lh));
+  } catch(e){ /* first run / blocked storage — defaults are fine */ }
+})();
+</script>
 </head>
 <body>
 <!-- ============================ library ============================ -->
@@ -317,6 +395,9 @@ input[type=range]{
     </div>
     <button class="icon-btn" id="btn-import-top" aria-label="Import book" title="Import book">
       <svg viewBox="0 0 24 24"><path d="M9 16h6v-6h4l-7-7-7 7h4v6zm-4 2h14v2H5v-2z"/></svg>
+    </button>
+    <button class="icon-btn" id="btn-settings-lib" aria-label="Settings" title="Settings">
+      <svg viewBox="0 0 24 24"><path d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58c.18-.14.23-.41.12-.61l-1.92-3.32c-.12-.22-.37-.29-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54c-.04-.24-.24-.41-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58c-.18.14-.23.41-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z"/></svg>
     </button>
   </header>
   <main class="content" id="library-content">
@@ -362,6 +443,12 @@ input[type=range]{
       <div class="progress" id="progress" title="Click to seek">
         <div class="track"><div class="fill" id="progress-fill" style="width:0%"></div></div>
       </div>
+      <div class="tts-speed" id="tts-speed" hidden>
+        <span class="lbl">Speed</span>
+        <input type="range" id="tts-rate" min="0.5" max="2" step="0.05" value="1"
+               aria-label="Speech rate">
+        <output id="tts-rate-out">1.00×</output>
+      </div>
       <div class="controls">
         <button class="icon-btn" id="btn-prev-ch" aria-label="Previous chapter">
           <svg viewBox="0 0 24 24"><path d="M6 6h2v12H6zm3.5 6l8.5 6V6z"/></svg>
@@ -395,6 +482,7 @@ input[type=range]{
     <section>
       <h3>Theme</h3>
       <div class="chips" data-group="theme">
+        <button class="chip" data-val="system">System</button>
         <button class="chip" data-val="light">Light</button>
         <button class="chip" data-val="dark">Dark</button>
         <button class="chip" data-val="sepia">Sepia</button>
@@ -440,6 +528,45 @@ input[type=range]{
       </div>
     </section>
 
+    <section class="switch-row">
+      <div class="st">
+        <b>Hyphenation</b>
+        <small>Break long words at line ends — justified text has no big gaps</small>
+      </div>
+      <button class="switch" id="sw-hyphens" role="switch" aria-checked="true"
+              aria-label="Hyphenation"><i></i></button>
+    </section>
+
+    <section>
+      <h3>Text color</h3>
+      <div class="chips" data-group="textColor">
+        <button class="chip swatch" data-val=""><span class="dot" style="background:linear-gradient(135deg,#1D1B20 50%,#E6E0E9 50%)"></span>Auto</button>
+        <button class="chip swatch" data-val="#1D1B20"><span class="dot" style="background:#1D1B20"></span>Ink</button>
+        <button class="chip swatch" data-val="#43362A"><span class="dot" style="background:#43362A"></span>Warm</button>
+        <button class="chip swatch" data-val="#49454F"><span class="dot" style="background:#49454F"></span>Gray</button>
+        <button class="chip swatch" data-val="#E6E0E9"><span class="dot" style="background:#E6E0E9"></span>Mist</button>
+        <button class="chip swatch" data-val="#FFFFFF"><span class="dot" style="background:#FFFFFF"></span>White</button>
+      </div>
+      <div class="color-row">Custom
+        <input type="color" id="set-text-color" value="#1D1B20" aria-label="Custom text color">
+      </div>
+    </section>
+
+    <section>
+      <h3>Page background</h3>
+      <div class="chips" data-group="pageBg">
+        <button class="chip swatch" data-val=""><span class="dot" style="background:linear-gradient(135deg,#FEF7FF 50%,#141218 50%)"></span>Auto</button>
+        <button class="chip swatch" data-val="#FFFFFF"><span class="dot" style="background:#FFFFFF"></span>White</button>
+        <button class="chip swatch" data-val="#FEF7FF"><span class="dot" style="background:#FEF7FF"></span>Light</button>
+        <button class="chip swatch" data-val="#F4ECD8"><span class="dot" style="background:#F4ECD8"></span>Sepia</button>
+        <button class="chip swatch" data-val="#1D1B20"><span class="dot" style="background:#1D1B20"></span>Dark</button>
+        <button class="chip swatch" data-val="#141218"><span class="dot" style="background:#141218"></span>Black</button>
+      </div>
+      <div class="color-row">Custom
+        <input type="color" id="set-bg-color" value="#FEF7FF" aria-label="Custom page background">
+      </div>
+    </section>
+
     <button class="btn-filled" data-close="sheet-settings">Done</button>
   </div>
 </div>
@@ -474,6 +601,7 @@ input[type=range]{
 const $  = s => document.querySelector(s);
 const $$ = (s, root) => Array.from((root || document).querySelectorAll(s));
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 let toastTimer = 0;
 function toast(msg){
@@ -520,8 +648,19 @@ function longPress(el, onFire, opts){
   };
 }
 /* ============================ settings ============================ */
+/* resolved theme: the "System" option follows the Telegram color scheme
+   inside a Mini App, otherwise the OS prefers-color-scheme */
+function resolveTheme(){
+  const t = Settings.data.theme;
+  if (t !== 'system') return t;
+  if (TG && (TG.colorScheme === 'dark' || TG.colorScheme === 'light'))
+    return TG.colorScheme === 'dark' ? 'dark' : 'light';
+  return (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches)
+    ? 'dark' : 'light';
+}
 const Settings = {
-  data: { theme:'light', accent:'indigo', font:'sans', size:18, lh:1.6, align:'left' },
+  data: { theme:'system', accent:'indigo', font:'sans', size:18, lh:1.6, align:'left',
+          hyphens:true, textColor:'', pageBg:'', rate:1 },
   load(){
     try { Object.assign(this.data, JSON.parse(localStorage.getItem('mr-settings') || '{}')); }
     catch(e){ /* corrupted settings — keep defaults */ }
@@ -533,20 +672,26 @@ const Settings = {
     this.data[key] = value;
     this.save();
     this.apply();
-    // typography changes reflow the pages; theme/accent changes don't
-    if (['font','size','lh','align'].includes(key) && Reader.book) {
+    // changes that reflow the pages: typography + hyphenation
+    if (['font','size','lh','align','hyphens'].includes(key) && Reader.book) {
       Reader.layout(true);
       TTS.stop();
     }
   },
   apply(){
     const d = this.data, html = document.documentElement;
-    html.dataset.theme = d.theme;
+    html.dataset.theme = resolveTheme();      // "system" → light / dark
     html.dataset.accent = d.accent;
     html.dataset.font = d.font;
     html.dataset.align = d.align;
+    html.dataset.hyphens = d.hyphens ? 'on' : 'off';
     html.style.setProperty('--fs', d.size + 'px');
     html.style.setProperty('--lh', String(d.lh));
+    // custom reading colors (empty = follow the theme)
+    if (d.textColor) html.style.setProperty('--reader-text', d.textColor);
+    else html.style.removeProperty('--reader-text');
+    if (d.pageBg) html.style.setProperty('--bg', d.pageBg);
+    else html.style.removeProperty('--bg');
     // sync chip/sheet UI
     $$('.chips').forEach(g => {
       const group = g.dataset.group;
@@ -554,6 +699,12 @@ const Settings = {
     });
     $('#set-size').value = d.size;  $('#out-size').value = d.size;
     $('#set-lh').value = d.lh;      $('#out-lh').value = Number(d.lh).toFixed(2);
+    $('#sw-hyphens').setAttribute('aria-checked', d.hyphens ? 'true' : 'false');
+    $('#set-text-color').value = d.textColor || '#1D1B20';
+    $('#set-bg-color').value = d.pageBg || '#FEF7FF';
+    const rate = clamp(Number(d.rate) || 1, 0.5, 2);
+    d.rate = rate;
+    $('#tts-rate').value = rate;    $('#tts-rate-out').value = rate.toFixed(2) + '×';
     tgSyncTheme();                  // keep the Mini App chrome in step
   }
 };
@@ -606,6 +757,21 @@ if (TG && TG.BackButton){
       if (!$('#screen-reader').hidden) Reader.back();
     });
   } catch(e){}
+}
+
+// live theme: while "System" is selected, follow Telegram / OS changes
+if (TG && typeof TG.onEvent === 'function'){
+  try {
+    TG.onEvent('themeChanged', () => {
+      if (Settings.data.theme === 'system') Settings.apply();
+    });
+  } catch(e){}
+}
+const schemeMQ = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)');
+if (schemeMQ){
+  const onScheme = () => { if (Settings.data.theme === 'system') Settings.apply(); };
+  if (typeof schemeMQ.addEventListener === 'function') schemeMQ.addEventListener('change', onScheme);
+  else if (typeof schemeMQ.addListener === 'function') schemeMQ.addListener(onScheme);
 }
 
 /* ============================ storage ============================
@@ -1070,11 +1236,27 @@ const Library = {
  * browser splits the chapter into full-height pages. Pages are shown
  * by translating the flow horizontally — no vertical scrolling.
  * ================================================================= */
+
+/* the book's language for hyphenation: Cyrillic-heavy text → ru,
+   otherwise en (drives lang on #flow → CSS hyphenation dictionaries) */
+function detectBookLang(book){
+  let s = '';
+  for (const c of book.chapters.slice(0, 3)){
+    s += c.paras.slice(0, 20).join(' ') + ' ';
+    if (s.length > 6000) break;
+  }
+  s = s.slice(0, 6000);
+  const cyr = (s.match(/[\u0400-\u04FF]/g) || []).length;
+  const lat = (s.match(/[A-Za-z]/g) || []).length;
+  return (cyr > 20 && cyr > lat * 0.2) ? 'ru' : 'en';
+}
+
 const Reader = {
-  book: null, chapter: 0, page: 0, pages: 1, W: 0,
+  book: null, chapter: 0, page: 0, pages: 1, W: 0, bookLang: 'en',
 
   open(book){
     this.book = book;
+    this.bookLang = detectBookLang(book);
     this.chapter = clamp(book.progress?.chapter || 0, 0, book.chapters.length - 1);
     $('#screen-library').hidden = true;
     $('#screen-reader').hidden = false;
@@ -1103,6 +1285,7 @@ const Reader = {
   renderChapter(){
     const ch = this.book.chapters[this.chapter];
     const flow = $('#flow');
+    flow.lang = this.bookLang || 'en';       // hyphenation dictionary
     const frag = document.createDocumentFragment();
     for (const text of ch.paras){
       const p = document.createElement('p');
@@ -1323,10 +1506,11 @@ const TTS = {
   supported: 'speechSynthesis' in window,
   state: 'idle',                 // idle | playing | paused
   para: 0, gen: 0,               // paragraph index + cancellation token
-  lang: 'en-US', voices: [],
+  lang: 'en-US', voices: [], rate: 1,
 
   init(){
     if (!this.supported){ $('#btn-tts').hidden = true; return; }
+    this.rate = clamp(Number(Settings.data.rate) || 1, 0.5, 2);
     const grab = () => { this.voices = speechSynthesis.getVoices(); };
     grab();
     speechSynthesis.onvoiceschanged = grab;
@@ -1380,8 +1564,17 @@ const TTS = {
     this.gen++;
     speechSynthesis.cancel();
     this.state = 'idle';
-    $$('#flow p.tts-active').forEach(p => p.classList.remove('tts-active'));
+    this.clearHighlight();
     this.chrome();
+  },
+
+  /* remove the paragraph + sentence highlights; the sentence spans carry
+     the exact same characters, so unwrapping restores the text verbatim */
+  clearHighlight(){
+    $$('#flow p.tts-active').forEach(p => {
+      p.classList.remove('tts-active');
+      if (p.querySelector('span.tts-chunk')) p.textContent = p.textContent;
+    });
   },
 
   chrome(){
@@ -1389,24 +1582,31 @@ const TTS = {
     $('#btn-tts').classList.toggle('on', on);
     $('#icon-play').hidden = on;
     $('#icon-pause').hidden = !on;
+    $('#tts-speed').hidden = !on;      // speed slider = part of the player
   },
 
-  chunk(text){                      // ≤ ~180 chars at sentence edges
-    const out = [];
+  chunk(text){                      // ≤ ~180 chars at sentence edges,
+    const out = [];                // returned as {s,e} slices of `text`
     const sentences = text.match(/[^.!?…]+[.!?…]+["»”)?]*\s*|\S+\s*/g) || [text];
-    let cur = '';
+    let cur = '', start = 0, pos = 0;
     for (const s of sentences){
-      if (cur && (cur + s).length > 180){ out.push(cur.trim()); cur = s; }
-      else cur += s;
+      if (cur && (cur + s).length > 180){
+        // whitespace-only leftovers stay attached to the next slice so
+        // the pieces always cover the whole text with no gaps
+        if (cur.trim()){ out.push({ s:start, e:pos }); start = pos; }
+        cur = '';
+      }
+      cur += s; pos += s.length;
     }
-    if (cur.trim()) out.push(cur.trim());
-    return out.length ? out : [text];
+    if (cur.trim() || !out.length) out.push({ s:start, e:text.length });
+    else out[out.length - 1].e = text.length;
+    return out;
   },
 
   speakPara(i, gen){
     const kids = $('#flow').children;
     if (gen !== this.gen || this.state !== 'playing') return;
-    $$('#flow p.tts-active').forEach(p => p.classList.remove('tts-active'));
+    this.clearHighlight();
 
     if (i >= kids.length){                    // chapter finished
       if (Reader.chapter < Reader.book.chapters.length - 1){
@@ -1423,17 +1623,32 @@ const TTS = {
     const page = Math.floor(el.offsetLeft / Reader.W);
     if (page !== Reader.page) Reader.setPage(page, { fromTts:true, animated:true });
 
-    const chunks = this.chunk(el.textContent);
+    const text = el.textContent;
+    const spans = this.chunk(text);
+    // split the paragraph into sentence spans — contiguous slices of the
+    // same characters, so the layout/pagination does not change — and
+    // highlight the piece that is being spoken right now
+    if (text)
+      el.innerHTML = spans.map(p2 =>
+        '<span class="tts-chunk">' + esc(text.slice(p2.s, p2.e)) + '</span>').join('');
+    const chunkEls = Array.from(el.querySelectorAll('.tts-chunk'));
+    const hi = k => chunkEls.forEach((s, j) =>
+      s.classList.toggle('tts-chunk-active', j === k));
+    hi(0);
+
     let c = 0;
     const next = () => {
       if (gen !== this.gen || this.state !== 'playing') return;
-      if (c >= chunks.length){
+      if (c >= spans.length){
         this.para = i + 1;
         this.speakPara(i + 1, gen);
         return;
       }
-      const u = new SpeechSynthesisUtterance(chunks[c++]);
+      const k = c++;
+      hi(k);
+      const u = new SpeechSynthesisUtterance(text.slice(spans[k].s, spans[k].e));
       u.lang = this.lang;
+      u.rate = this.rate;
       const voice = this.voices.find(v => v.lang && v.lang.startsWith(this.lang.slice(0, 2)));
       if (voice) u.voice = voice;
       u.onend = next;
@@ -1465,6 +1680,7 @@ function bind(){
   $('#btn-next-ch').addEventListener('click', () => Reader.goChapter(1));
   $('#btn-chapters').addEventListener('click', () => Sheets.open('sheet-chapters'));
   $('#btn-settings').addEventListener('click', () => Sheets.open('sheet-settings'));
+  $('#btn-settings-lib').addEventListener('click', () => Sheets.open('sheet-settings'));
   $('#btn-tts').addEventListener('click', () => TTS.toggle());
 
   // --- bookmarks: tap the icon = toggle, PRESS & HOLD the icon = the list ---
@@ -1488,6 +1704,10 @@ function bind(){
   // tap zones on the page: left third = prev, right third = next
   $('#viewport').addEventListener('click', e => {
     if (vpLP.suppressed()) return;        // the hold just toggled a bookmark
+    if (swipeAt && Date.now() - swipeAt < 450){  // a drag just handled it
+      swipeAt = 0;
+      return;
+    }
     const r = $('#viewport').getBoundingClientRect();
     const x = e.clientX - r.left;
     if (x < r.width * 0.30) Reader.goPage(-1);
@@ -1527,21 +1747,65 @@ function bind(){
     document.documentElement.style.setProperty('--lh', e.target.value);
     Settings.save(); relayout();
   });
+  $('#sw-hyphens').addEventListener('click', () =>
+    Settings.set('hyphens', !Settings.data.hyphens));
+  $('#set-text-color').addEventListener('input', e =>
+    Settings.set('textColor', e.target.value));
+  $('#set-bg-color').addEventListener('input', e =>
+    Settings.set('pageBg', e.target.value));
+  $('#tts-rate').addEventListener('input', e => {
+    const v = clamp(+e.target.value, 0.5, 2);
+    Settings.data.rate = v; Settings.save();
+    TTS.rate = v;
+    $('#tts-rate-out').value = v.toFixed(2) + '×';
+  });
 
-  // --- swipe on touch devices ---
-  let tx = 0, ty = 0, swiped = false;
-  const vp = $('#viewport');
+  // --- swipe: drag the page sideways with your finger, release to turn ---
+  let sx = 0, sy = 0, dragging = false, dragBase = 0,
+      lastX = 0, lastT = 0, vel = 0, swipeAt = 0;
+  const vp = $('#viewport'), swFlow = $('#flow');
   vp.addEventListener('touchstart', e => {
-    tx = e.touches[0].clientX; ty = e.touches[0].clientY; swiped = false;
+    if (!Reader.book || e.touches.length !== 1) return;
+    sx = e.touches[0].clientX; sy = e.touches[0].clientY;
+    dragBase = -Reader.page * Reader.W;
+    dragging = false; lastX = sx; lastT = Date.now(); vel = 0;
   }, { passive:true });
   vp.addEventListener('touchmove', e => {
-    if (swiped) return;
-    const dx = e.touches[0].clientX - tx, dy = e.touches[0].clientY - ty;
-    if (Math.abs(dx) > 55 && Math.abs(dx) > Math.abs(dy) * 1.6){
-      swiped = true;
-      Reader.goPage(dx < 0 ? 1 : -1);
+    if (!dragging && !Reader.book) return;
+    if (e.touches.length !== 1) return;
+    const dx = e.touches[0].clientX - sx, dy = e.touches[0].clientY - sy;
+    if (!dragging){
+      // horizontal intent wins over the vertical hold/scroll axis
+      if (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) * 1.2){
+        dragging = true;
+        swFlow.style.transition = 'none';
+      } else return;
     }
+    const now = Date.now();
+    vel = (e.touches[0].clientX - lastX) / Math.max(1, now - lastT);
+    lastX = e.touches[0].clientX; lastT = now;
+    let x = dragBase + dx;
+    const min = -(Reader.pages - 1) * Reader.W;
+    if (x > 0) x *= 0.3;                          // rubber-band at the ends
+    else if (x < min) x = min + (x - min) * 0.3;
+    swFlow.style.transform = 'translateX(' + x + 'px)';
   }, { passive:true });
+  const endDrag = e => {
+    if (!dragging) return;
+    dragging = false;
+    swFlow.style.transition = '';
+    const cx = e.changedTouches && e.changedTouches[0]
+      ? e.changedTouches[0].clientX : sx;
+    const dx = cx - sx;
+    const th = Math.max(56, Reader.W * 0.22);
+    let target = Reader.page;
+    if (dx < -th || vel < -0.35) target = Reader.page + 1;
+    else if (dx > th || vel > 0.35) target = Reader.page - 1;
+    swipeAt = Date.now();            // swallow the click that follows
+    Reader.setPage(target);          // clamped; animates or snaps back
+  };
+  vp.addEventListener('touchend', endDrag, { passive:true });
+  vp.addEventListener('touchcancel', endDrag, { passive:true });
 
   // --- keyboard ---
   document.addEventListener('keydown', e => {

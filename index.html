@@ -8,11 +8,12 @@
   Material Reader web demo / Telegram Mini App — single file, no build tools.
   - Import .txt / .fb2 / .epub / .pdf (JSZip + pdf.js from CDN, DOMParser for XML/XHTML)
   - Books, progress and bookmarks persist in IndexedDB (localStorage fallback)
-  - Paginated pages via CSS multi-column layout (no vertical scrolling)
+  - Whole-book pagination (offscreen measuring) with exact char-offset
+    position restore — only the visible page lives in the DOM
   - System (auto) / Light / Dark / Sepia themes + Indigo / Green / Teal accents
   - Typography sheet: Sans / Serif / Lora / Mono, size, spacing, Left/Justify,
     hyphenation toggle, custom text / page background colors
-  - Bookmarks: tap the top-bar icon or long-press the page; hold the icon for the list
+  - Bookmarks: long-press the page to toggle; tap the top-bar icon for the list
   - Swipe or tap to turn pages (drag the page with your finger)
   - Built-in TTS: speed 0.5–2.0×, live sentence highlight
   - Telegram Mini App glue: ready/expand, swipe lock, theme colors, BackButton
@@ -188,13 +189,22 @@ button, [role="button"], .viewport, .progress, input[type=range], input[type=col
   -webkit-touch-callout:none;        /* no iOS callout on page hold */
   touch-action:pan-y;                /* horizontal swipes are ours */
 }
+/* Two stacked page layers: #flow shows the current page, #flow2 carries the
+   neighbour while a turn or finger drag is in flight — only one page of
+   text exists in the reader DOM at any moment. */
 .flow{
-  position:relative; height:100%; padding-top:12px;
-  column-gap:0; column-width:100%;
+  position:absolute; left:0; top:0; width:100%; height:100%; padding-top:12px;
   font-family:var(--reader-font); font-size:var(--fs); line-height:var(--lh);
   color:var(--reader-text, var(--on-surface)); overflow-wrap:break-word;
   will-change:transform; transform:translateX(0);
   transition:transform .30s cubic-bezier(.2,0,0,1);
+}
+/* offscreen measuring clone: same box + text styles as the visible page,
+   used to paginate the whole book; emptied after every layout */
+.flow-meas{
+  position:fixed; left:-10000px; top:0; visibility:hidden;
+  pointer-events:none; transition:none; will-change:auto;
+  overflow:hidden; contain:layout style;
 }
 .flow p{ margin:0 0 .8em; padding:0 18px; }
 html[data-align="justify"] .flow{ text-align:justify; }
@@ -434,8 +444,8 @@ input[type=color]{
       <button class="chapter-title" id="btn-chapters" title="Chapters">
         <span id="chapter-title-text">—</span><span class="caret">▼</span>
       </button>
-      <button class="icon-btn" id="btn-bookmark" aria-label="Bookmark"
-              title="Bookmark — press and hold for the list">
+      <button class="icon-btn" id="btn-bookmark" aria-label="Bookmarks"
+              title="Bookmarks — tap to open the list">
         <svg id="icon-bm-out" viewBox="0 0 24 24"><path d="M17 3H7c-1.1 0-1.99.9-1.99 2L5 21l7-3 7 3V5c0-1.1-.9-2-2-2zm0 15l-5-2.18L7 18V5h10v13z"/></svg>
         <svg id="icon-bm-fill" viewBox="0 0 24 24" hidden><path d="M17 3H7c-1.1 0-2 .9-2 2v16l7-3 7 3V5c0-1.1-.9-2-2-2z"/></svg>
       </button>
@@ -446,7 +456,11 @@ input[type=color]{
 
     <div class="viewport" id="viewport">
       <div class="flow" id="flow"></div>
+      <div class="flow" id="flow2" hidden></div>
     </div>
+    <!-- offscreen measuring clone: same box + text styles as the visible
+         page; the whole book is paginated against it (see Reader.paginate) -->
+    <div class="flow flow-meas" id="meas" aria-hidden="true"></div>
 
     <footer class="bottombar">
       <div class="progress" id="progress" title="Click to seek">
@@ -595,7 +609,7 @@ input[type=color]{
     <div class="sheet-handle"></div>
     <h2>Bookmarks</h2>
     <div class="list" id="bookmark-list"></div>
-    <p class="hint" id="bm-hint" hidden>No bookmarks yet — tap the bookmark icon, or press and hold the page, to add one.</p>
+    <p class="hint" id="bm-hint" hidden>No bookmarks yet — press and hold on any page to add one.</p>
   </div>
 </div>
 
@@ -1240,10 +1254,14 @@ const Library = {
 };
 
 /* ============================= reader =============================
- * One chapter at a time, paginated with CSS multi-column layout:
- * the flow element is exactly one viewport wide per column, so the
- * browser splits the chapter into full-height pages. Pages are shown
- * by translating the flow horizontally — no vertical scrolling.
+ * Whole-book continuous pagination, like the Android app: every paragraph
+ * of the book lives in one flat list with unified char offsets, and an
+ * offscreen measuring clone slices it into pages of [start,end) char
+ * ranges for the current viewport + typography. The viewport renders ONLY
+ * the active page's text; the neighbour page joins in during turns and
+ * finger drags (two stacked layers). Progress persists the midpoint
+ * charOffset, so reopening or re-flowing lands on the exact same text —
+ * chapter transitions are just page boundaries.
  * ================================================================= */
 
 /* the book's language for hyphenation: Cyrillic-heavy text → ru,
@@ -1261,24 +1279,32 @@ function detectBookLang(book){
 }
 
 const Reader = {
-  book: null, chapter: 0, page: 0, pages: 1, W: 0, bookLang: 'en',
+  book: null, chapter: 0, page: 0, pages: 1, W: 0, H: 0, bookLang: 'en',
+  pagesArr: [], current: null, offset: 0,
+  _flat: null, _flatBook: null,
+  _turning: false, _dragging: false, _dragDir: 0, _dragBase: 0,
+  _turnTimer: 0, _hideTimer: 0, _pending: -1, _pendingOpts: null,
 
   open(book){
     this.book = book;
     this.bookLang = detectBookLang(book);
+    this._flat = null;                      // new book → rebuild the model
     this.chapter = clamp(book.progress?.chapter || 0, 0, book.chapters.length - 1);
+    this.offset = this.savedOffset(book.progress);
+    this._pending = -1;
+    this._dragging = false;
+    this._dragDir = 0;
+    clearTimeout(this._turnTimer);
+    clearTimeout(this._hideTimer);
     $('#screen-library').hidden = true;
     $('#screen-reader').hidden = false;
     tgSyncBack();
     TTS.stop();
-    this.renderChapter();
-    const savedPage = book.progress?.page || 0;
-    // fonts (Lora) may still be loading — remeasure once they arrive
+    // fonts (Lora) may still be loading — paginate once the real metrics are in
     requestAnimationFrame(() => {
       this.layout(false);
-      this.setPage(savedPage, { animated:false, silent:true });
       if (document.fonts && document.fonts.ready)
-        document.fonts.ready.then(() => this.layout(false));
+        document.fonts.ready.then(() => this.layout(true));
     });
   },
 
@@ -1291,119 +1317,403 @@ const Reader = {
     Library.render();
   },
 
-  renderChapter(){
-    const ch = this.book.chapters[this.chapter];
-    const flow = $('#flow');
-    flow.lang = this.bookLang || 'en';       // hyphenation dictionary
-    const frag = document.createDocumentFragment();
-    for (const text of ch.paras){
-      const p = document.createElement('p');
-      p.textContent = text;
-      frag.appendChild(p);
+  /* ---------- whole-book text model ----------
+     Every paragraph of the book lives in one flat array with unified
+     char offsets: paragraph i begins at starts[i] (paragraphs joined
+     with "\n\n"), so an offset always points at the same text — no
+     matter the font size, line height or viewport height. */
+  flat(){
+    if (this._flat && this._flatBook === this.book) return this._flat;
+    const ps = [], starts = [], chapStart = [], chapCharStart = [];
+    let acc = 0;
+    for (const ch of this.book.chapters){
+      chapStart.push(ps.length);
+      chapCharStart.push(acc);
+      for (const t of ch.paras){
+        ps.push(t);
+        starts.push(acc);
+        acc += t.length + 2;               // "\n\n" separator
+      }
     }
-    flow.replaceChildren(frag);
-    this.page = 0;
-    this.layout(false);
-    this.chrome();
+    this._flatBook = this.book;
+    return (this._flat = { ps, starts, total: acc, chapStart, chapCharStart });
+  },
+  /* saved progress → char offset: exact when the record carries one;
+     legacy records (whole-book fraction) are mapped onto the text */
+  savedOffset(p){
+    if (!p) return 0;
+    if (typeof p.charOffset === 'number') return p.charOffset;
+    if (typeof p.frac === 'number' && p.frac > 0)
+      return Math.floor(p.frac * this.flat().total);
+    return 0;
+  },
+  paraIndex(offset){                        // paragraph containing offset
+    const starts = this.flat().starts;
+    let lo = 0, hi = starts.length - 1, ans = 0;
+    while (lo <= hi){
+      const m = (lo + hi) >> 1;
+      if (starts[m] <= offset){ ans = m; lo = m + 1; } else hi = m - 1;
+    }
+    return ans;
+  },
+  chapterOf(para){                          // chapter that owns a paragraph
+    const cs = this.flat().chapStart;
+    let lo = 0, hi = cs.length - 1, ans = 0;
+    while (lo <= hi){
+      const m = (lo + hi) >> 1;
+      if (cs[m] <= para){ ans = m; lo = m + 1; } else hi = m - 1;
+    }
+    return ans;
   },
 
+  /* ---------- pagination ----------
+     The whole book is sliced into pages for the current viewport and
+     typography with an offscreen measuring clone (#meas) that carries
+     the exact same box + text styles as the visible page. Greedy fill:
+     a paragraph is appended and checked for vertical overflow; on
+     overflow it is split at the exact character that still fits
+     (height-ratio estimate + narrowed binary search). keepPage re-lands
+     on the page whose [start,end) range holds the previous page's
+     midpoint — the exact position survives every re-flow. */
   layout(keepPage){
     if (!this.book) return;
-    const vp = $('#viewport'), flow = $('#flow');
-    const w = Math.round(vp.clientWidth);
-    if (w <= 0) return;
+    const vp = $('#viewport');
+    const w = Math.round(vp.clientWidth), h = Math.round(vp.clientHeight);
+    if (w <= 0 || h <= 0) return;
     this.W = w;
-    flow.style.columnWidth = w + 'px';
-    // every column but the last is exactly one screen wide → page count
-    this.pages = Math.max(1, Math.round(flow.scrollWidth / w));
-    this.setPage(keepPage ? clamp(this.page, 0, this.pages - 1) : 0,
-                 { animated:false, silent:true });
-    this.chrome();
+    this.H = h;
+    const mid = (keepPage && this.current)
+      ? Math.floor((this.current.start + this.current.end) / 2)
+      : this.offset;
+    this.paginate();
+    this.setPage(this.findPage(mid), { animated:false });
   },
 
+  paginate(){
+    const { ps, starts } = this.flat();
+    const meas = $('#meas');
+    meas.style.width = this.W + 'px';
+    meas.style.height = this.H + 'px';
+    meas.lang = this.bookLang || 'en';       // hyphenation dictionary
+    meas.replaceChildren();
+    const cs = getComputedStyle(meas);
+    const lineHeight = parseFloat(cs.lineHeight) ||
+      parseFloat(cs.fontSize) * 1.6;
+    const padTop = parseFloat(cs.paddingTop) || 0;
+    const marginBottom = (parseFloat(cs.fontSize) || 16) * 0.8; // p{margin:0 0 .8em}
+    const availLines = Math.max(1,
+      Math.floor((this.H - padTop - marginBottom) / lineHeight));
+
+    const pages = [];
+    let segs = [], segStart = 0, pIdx = 0;
+    const node = document.createElement('p');
+    const fits = () => meas.scrollHeight <= this.H + 1;
+
+    while (pIdx < ps.length){
+      const text = ps[pIdx];
+      const pStart = starts[pIdx];
+      const from = segs.length ? segs[segs.length - 1].b : 0;
+      let cut = -1;
+
+      node.textContent = text.slice(from);
+      meas.appendChild(node);
+      if (fits()){
+        cut = text.length;                  // the rest of the paragraph fits
+      } else {
+        const htFull = meas.scrollHeight;
+        meas.removeChild(node);
+        // estimate the split from the height ratio …
+        const linesFull = Math.max(1,
+          Math.round((htFull - padTop - marginBottom) / lineHeight));
+        const cpl = (text.length - from) / linesFull;   // characters per line
+        const est = from + clamp(Math.round(availLines * cpl),
+                                 1, text.length - from);
+        // … then binary-search the exact cut inside the narrowed range
+        let lo = from + 1, hi = text.length;
+        node.textContent = text.slice(from, est);
+        meas.appendChild(node);
+        const estFits = fits();
+        meas.removeChild(node);
+        if (estFits) lo = est; else hi = est - 1;
+        while (lo <= hi){
+          const m = (lo + hi) >> 1;
+          node.textContent = text.slice(from, m);
+          meas.appendChild(node);
+          const ok = fits();
+          meas.removeChild(node);
+          if (ok){ cut = m; lo = m + 1; } else hi = m - 1;
+        }
+        if (cut < 0) cut = from + 1;        // never stall: ≥1 char per page
+      }
+
+      segs.push({ p: pIdx, a: from, b: cut });
+      if (cut >= text.length){              // paragraph finished on this page
+        pages.push({ start: segStart, end: pStart + cut, segs,
+                     chapter: this.chapterOf(pIdx) });
+        segs = [];
+        pIdx++;
+        if (pIdx < ps.length) segStart = starts[pIdx];   // next page starts fresh
+      } else {                              // split: next page continues it
+        pages.push({ start: segStart, end: pStart + cut, segs: segs.slice(),
+                     chapter: this.chapterOf(pIdx) });
+        segStart = pStart + cut;
+        segs = [{ p: pIdx, a: cut, b: cut }];   // continuation marker
+      }
+    }
+    if (!pages.length)                      // empty book → one blank page
+      pages.push({ start:0, end:0, segs:[], chapter:0 });
+    this.pagesArr = pages;
+    this.pages = pages.length;
+    meas.replaceChildren();
+    if (this.page > this.pages - 1) this.page = this.pages - 1;
+  },
+
+  findPage(offset){                         // page whose [start,end) holds it
+    const arr = this.pagesArr;
+    let lo = 0, hi = arr.length - 1, ans = 0;
+    while (lo <= hi){
+      const m = (lo + hi) >> 1;
+      if (arr[m].start <= offset){ ans = m; lo = m + 1; } else hi = m - 1;
+    }
+    return clamp(ans, 0, arr.length - 1);
+  },
+
+  /* ---------- showing pages ---------- */
+  renderPage(){
+    const idx = clamp(this.page, 0, this.pages - 1);
+    this.page = idx;
+    const pg = this.pagesArr[idx];
+    this.current = pg;
+    this.chapter = pg.chapter;
+    this.offset = Math.floor((pg.start + pg.end) / 2);  // midpoint charOffset
+    this.renderInto($('#flow'), idx);
+    this.chrome();
+  },
+  /* only the given page's sliced text goes into the layer */
+  renderInto(layer, idx){
+    const pg = this.pagesArr[idx];
+    const flat = this.flat();
+    layer.lang = this.bookLang || 'en';     // hyphenation dictionary
+    let prevP = -1;
+    const frag = document.createDocumentFragment();
+    for (const s of pg.segs){
+      const cont = (s.p === prevP);         // continuation of a split paragraph
+      prevP = s.p;
+      const text = flat.ps[s.p].slice(s.a, s.b);
+      if (!text) continue;
+      const el = document.createElement('p');
+      el.dataset.p = s.p;                   // TTS looks its paragraph up
+      if (cont) el.style.marginTop = '0';   // …and the gap matches measuring
+      el.textContent = text;
+      frag.appendChild(el);
+    }
+    layer.replaceChildren(frag);
+  },
+
+  /* instant page set: restores, seeks, chapter jumps, TTS follows */
   setPage(page, opts){
     opts = opts || {};
     const next = clamp(page, 0, this.pages - 1);
-    const changed = next !== this.page;
+    const changed = next !== this.page || !this.current;
     this.page = next;
-    const flow = $('#flow');
-    if (opts.animated === false){
-      flow.style.transition = 'none';
-      flow.style.transform = 'translateX(' + (-next * this.W) + 'px)';
-      void flow.offsetWidth;              // force reflow, then re-arm
-      flow.style.transition = '';
-    } else {
-      flow.style.transform = 'translateX(' + (-next * this.W) + 'px)';
-    }
-    if (changed && !opts.silent){
+    this.renderPage();
+    if (changed){
       if (!opts.fromTts) TTS.stop();
       this.save();
     }
-    this.chrome();
   },
 
-  goPage(delta){ this.setPage(this.page + delta); },
+  /* animated turn: the incoming page rides in on #flow2 */
+  turnTo(target, opts){
+    if (!this.book) return;
+    target = clamp(target, 0, this.pages - 1);
+    if (target === this.page) return;
+    if (this._turning){                     // rapid taps queue behind the turn
+      this._pending = target;
+      this._pendingOpts = opts || null;
+      return;
+    }
+    if (this._dragging) return;
+    const a = $('#flow'), b = $('#flow2'), W = this.W;
+    const dir = target > this.page ? 1 : -1;
+    this.renderInto(b, target);
+    b.hidden = false;
+    b.style.transition = 'none';
+    b.style.transform = 'translateX(' + (dir > 0 ? W : -W) + 'px)';
+    void b.offsetWidth;                     // place it off-screen, no animation
+    b.style.transition = '';
+    a.style.transition = '';
+    a.style.transform = 'translateX(' + (dir > 0 ? -W : W) + 'px)';
+    b.style.transform = 'translateX(0)';
+    this._dragDir = dir;
+    this.commitTurn(target, opts);
+  },
+
+  /* slide both layers into place, then swap #flow to the target page */
+  commitTurn(target, opts){
+    const a = $('#flow'), b = $('#flow2');
+    this._turning = true;
+    const done = (e) => {
+      if (e && e.target !== a) return;
+      if (!this._turning) return;
+      this._turning = false;
+      clearTimeout(this._turnTimer);
+      a.removeEventListener('transitionend', done);
+      a.style.transition = 'none';
+      a.style.transform = 'translateX(0)';
+      this.page = target;
+      this.renderPage();                    // #flow now carries the target
+      void a.offsetWidth;
+      a.style.transition = '';
+      b.hidden = true;
+      b.replaceChildren();
+      b.style.transform = '';
+      this._dragDir = 0;
+      if (!(opts && opts.fromTts)) TTS.stop();
+      this.save();
+      const p = this._pending;              // taps queued behind this turn
+      this._pending = -1;
+      if (p >= 0 && !this._dragging && p !== this.page)
+        this.turnTo(p, this._pendingOpts);
+    };
+    a.addEventListener('transitionend', done);
+    this._turnTimer = setTimeout(done, 450);
+  },
+
+  /* ---------- finger drag: #flow rides the finger, #flow2 carries the
+     incoming page as soon as the drag picks a direction ---------- */
+  dragStart(){
+    if (!this.book || this._turning) return false;
+    clearTimeout(this._hideTimer);
+    this._dragging = true;
+    $('#flow').style.transition = 'none';
+    return true;
+  },
+  dragMove(dx){
+    const a = $('#flow'), b = $('#flow2'), W = this.W;
+    const atStart = this.page <= 0, atEnd = this.page >= this.pages - 1;
+    let x = dx;
+    if (x > 0 && atStart) x *= 0.3;          // rubber-band at the book ends
+    else if (x < 0 && atEnd) x *= 0.3;
+    a.style.transform = 'translateX(' + x + 'px)';
+    const dir = x < -2 ? 1 : (x > 2 ? -1 : 0);      // left = next, right = prev
+    if (dir && !((dir > 0 && atEnd) || (dir < 0 && atStart))){
+      if (this._dragDir !== dir){
+        clearTimeout(this._hideTimer);
+        this.renderInto(b, this.page + dir);
+        b.hidden = false;
+        b.style.transition = 'none';
+        this._dragDir = dir;
+        this._dragBase = dir > 0 ? W : -W;
+        b.style.transform = 'translateX(' + this._dragBase + 'px)';
+        void b.offsetWidth;
+        b.style.transition = '';
+      }
+      b.style.transform = 'translateX(' + (this._dragBase + x) + 'px)';
+    } else if (this._dragDir){
+      b.hidden = true;                       // back at the middle / book end
+      b.replaceChildren();
+      b.style.transform = '';
+      this._dragDir = 0;
+    }
+  },
+  dragEnd(target){
+    const a = $('#flow'), b = $('#flow2');
+    this._dragging = false;
+    a.style.transition = '';
+    const dir = target > this.page ? 1 : -1;
+    if (target !== this.page && target >= 0 &&
+        target < this.pages && this._dragDir === dir){
+      b.style.transition = '';
+      this.commitTurn(target);               // finish the turn the finger started
+      return;
+    }
+    a.style.transform = 'translateX(0)';      // spring back — no page change
+    if (this._dragDir){
+      b.style.transition = '';
+      b.style.transform = 'translateX(' + this._dragBase + 'px)';
+      const hide = (e) => {
+        if (e && e.target !== b) return;
+        if (!this._dragDir) return;
+        b.removeEventListener('transitionend', hide);
+        clearTimeout(this._hideTimer);
+        b.hidden = true;
+        b.replaceChildren();
+        b.style.transform = '';
+        this._dragDir = 0;
+      };
+      b.addEventListener('transitionend', hide);
+      this._hideTimer = setTimeout(hide, 450);
+    }
+  },
+
+  goPage(delta){
+    // while a turn animates, queue relative to the queued target so fast
+    // repeated taps / key repeat each advance a page
+    const base = (this._turning && this._pending >= 0) ? this._pending : this.page;
+    this.turnTo(base + delta);
+  },
 
   goChapter(delta, opts){
+    if (!this.book) return;
     const next = clamp(this.chapter + delta, 0, this.book.chapters.length - 1);
     if (next === this.chapter) return;
-    if (!(opts && opts.fromTts)) TTS.stop();   // voice keeps running when IT advances
-    this.chapter = next;
-    this.renderChapter();
-    this.save();
+    const flat = this.flat();
+    const off = flat.starts[flat.chapStart[next]] || 0;
+    this.setPage(this.findPage(off),
+                 { animated:false, fromTts: opts && opts.fromTts });
   },
 
   jumpChapter(i){ this.goChapter(i - this.chapter); },
 
-  seekFrac(frac){
-    this.setPage(Math.floor(clamp(frac, 0, 0.999) * this.pages));
+  seekFrac(frac){                           // progress-bar click → exact page
+    this.turnTo(Math.floor(clamp(frac, 0, 0.999) * this.pages));
   },
 
-  frac(){                                  // whole-book progress 0..1
-    const n = this.book.chapters.length;
-    return (this.chapter + (this.page + 1) / this.pages) / n;
+  frac(){                                   // whole-book progress 0..1
+    return this.pages > 0 ? (this.page + 1) / this.pages : 0;
   },
 
   /* ------------------------- bookmarks --------------------------
    * Stored inside the book record, so they persist in IndexedDB
-   * (localStorage fallback) with everything else. A bookmark is matched
-   * by chapter + page when toggling and jumped to through its
-   * paragraph's character offset, which survives re-layout.
+   * (localStorage fallback) with everything else. A bookmark stores the
+   * exact charOffset of its page's midpoint, so the filled icon and
+   * jumping both survive re-layout, font changes and viewport resizes.
    * ------------------------------------------------------------ */
-  pageParagraph(){                        // first paragraph on this page
-    const x = this.page * this.W, kids = $('#flow').children;
-    for (let i = 0; i < kids.length; i++)
-      if (kids[i].offsetLeft >= x - 2) return i;
-    return Math.max(0, kids.length - 1);
+  bmOffset(b){                             // bookmark → global char offset
+    const flat = this.flat();
+    if (typeof b.charOffset === 'number') return b.charOffset;
+    if (typeof b.offset === 'number' && b.offset > 0)   // legacy chapter-relative
+      return clamp(flat.chapCharStart[b.chapter || 0] + b.offset,
+                   0, flat.total);
+    if (typeof b.frac === 'number') return Math.floor(b.frac * flat.total);
+    return 0;
   },
-  paraOffset(para){                       // char offset inside the chapter
-    const paras = this.book.chapters[this.chapter].paras;
-    let off = 0;
-    for (let i = 0; i < para && i < paras.length; i++) off += paras[i].length + 1;
-    return off;
+  bookmarkIndex(){                         // bookmark of this page, or -1
+    if (!this.book || !this.current) return -1;
+    const pg = this.current;
+    const list = this.book.bookmarks || [];
+    return list.findIndex(b => {
+      const o = this.bmOffset(b);
+      // empty page (start === end) matches its exact offset only
+      return pg.end > pg.start ? (o >= pg.start && o < pg.end)
+                               : o === pg.start;
+    });
   },
-  isBookmarked(){
-    if (!this.book) return false;
-    return (this.book.bookmarks || []).some(
-      b => b.chapter === this.chapter && b.page === this.page);
-  },
+  isBookmarked(){ return this.bookmarkIndex() >= 0; },
   toggleBookmark(){
-    if (!this.book) return;
+    if (!this.book || !this.current) return;
     const list = this.book.bookmarks || (this.book.bookmarks = []);
-    const i = list.findIndex(b => b.chapter === this.chapter && b.page === this.page);
+    const i = this.bookmarkIndex();
     if (i >= 0){
       list.splice(i, 1);
-      toast('Bookmark removed');
     } else {
-      const para = this.pageParagraph();
       list.push({
-        chapter: this.chapter, page: this.page, para,
-        offset: this.paraOffset(para),      // character offset of the page
-        frac: this.frac(),
+        chapter: this.chapter, page: this.page, frac: this.frac(),
+        charOffset: this.offset,            // midpoint of the visible page
         title: this.book.chapters[this.chapter].title,
         at: Date.now()
       });
-      toast('Bookmark added');
     }
     Storage.put(this.book);
     this.chrome();
@@ -1411,19 +1721,23 @@ const Reader = {
   renderBookmarkList(){
     const list = $('#bookmark-list'), hint = $('#bm-hint');
     const bm = ((this.book && this.book.bookmarks) || []).slice()
-      .sort((a, b) => a.chapter - b.chapter || a.page - b.page);
+      .sort((a, b) => this.bmOffset(a) - this.bmOffset(b));
     list.innerHTML = '';
     list.hidden = bm.length === 0;
     hint.hidden = bm.length > 0;
+    const total = Math.max(1, this.book ? this.flat().total : 1);
     bm.forEach(b => {
+      const off = this.bmOffset(b);
+      const pg = this.findPage(off);
       const row = document.createElement('button');
       row.className = 'list-item';
       row.innerHTML =
         '<span class="num"></span><span class="t stack"><b></b><small></small></span>';
-      row.querySelector('.num').textContent = b.page + 1;
-      row.querySelector('b').textContent = b.title || ('Chapter ' + (b.chapter + 1));
+      row.querySelector('.num').textContent = pg + 1;
+      row.querySelector('b').textContent =
+        b.title || ('Chapter ' + (this.chapterOf(this.paraIndex(off)) + 1));
       row.querySelector('small').textContent =
-        'Page ' + (b.page + 1) + ' · ' + Math.round((b.frac || 0) * 100) + '%';
+        'Page ' + (pg + 1) + ' · ' + Math.round((off / total) * 100) + '%';
       row.addEventListener('click', () => {
         this.jumpBookmark(b);
         Sheets.close('sheet-bookmarks');
@@ -1433,25 +1747,15 @@ const Reader = {
   },
   jumpBookmark(b){
     if (!this.book) return;
-    const go = () => {
-      const kids = $('#flow').children;
-      const idx = clamp(b.para || 0, 0, kids.length - 1);
-      const el = kids[idx];
-      this.setPage(el
-        ? Math.floor(el.offsetLeft / Math.max(1, this.W))   // offset → page
-        : clamp(b.page, 0, this.pages - 1));
-      this.save();
-    };
-    if (b.chapter !== this.chapter){
-      this.chapter = clamp(b.chapter, 0, this.book.chapters.length - 1);
-      this.renderChapter();               // re-renders + lays the page out
-    }
-    go();
+    this.setPage(this.findPage(this.bmOffset(b)), { animated:false });
   },
 
   saveNow(){
     if (!this.book) return;
-    this.book.progress = { chapter:this.chapter, page:this.page, frac:this.frac() };
+    this.book.progress = {
+      chapter: this.chapter, page: this.page, frac: this.frac(),
+      charOffset: this.offset              // exact midpoint of the visible page
+    };
     Storage.put(this.book);
   },
   save: debounce(() => Reader.saveNow(), 350),
@@ -1545,12 +1849,9 @@ const TTS = {
     const ch = Reader.book.chapters[Reader.chapter];
     this.lang = this.detectLang(ch.paras.slice(0, 30).join(' '));
     // start from the first paragraph sitting on the current page
-    const x = Reader.page * Reader.W;
-    const kids = $('#flow').children;
-    this.para = 0;
-    for (let i = 0; i < kids.length; i++){
-      if (kids[i].offsetLeft >= x - 2){ this.para = i; break; }
-    }
+    this.para = (Reader.current && Reader.current.segs.length)
+      ? Reader.current.segs[0].p
+      : Reader.paraIndex(Reader.offset);
     this.speakPara(this.para, this.gen);
   },
 
@@ -1613,34 +1914,37 @@ const TTS = {
   },
 
   speakPara(i, gen){
-    const kids = $('#flow').children;
     if (gen !== this.gen || this.state !== 'playing') return;
-    this.clearHighlight();
-
-    if (i >= kids.length){                    // chapter finished
-      if (Reader.chapter < Reader.book.chapters.length - 1){
-        // fromTts: keep the voice running across the chapter boundary
-        Reader.goChapter(1, { fromTts:true });
-        this.para = 0;
-        this.speakPara(0, gen);
-      } else { this.stop(); toast('End of book'); }
+    const flat = Reader.flat();
+    if (i >= flat.ps.length){                 // the whole book has been read
+      this.stop(); toast('End of book');
       return;
     }
-    const el = kids[i];
-    el.classList.add('tts-active');
-    // keep the spoken paragraph in view
-    const page = Math.floor(el.offsetLeft / Reader.W);
-    if (page !== Reader.page) Reader.setPage(page, { fromTts:true, animated:true });
-
-    const text = el.textContent;
+    this.clearHighlight();
+    if (!flat.ps[i] || !flat.ps[i].trim()){    // blank paragraph — skip it
+      this.para = i + 1;
+      this.speakPara(i + 1, gen);
+      return;
+    }
+    // keep the spoken paragraph in view — pages span the whole book now
+    const page = Reader.findPage(flat.starts[i]);
+    if (page !== Reader.page){
+      Reader.turnTo(page, { fromTts:true });
+      setTimeout(() => this.speakPara(i, gen), 330);   // wait for the turn
+      return;
+    }
+    const text = flat.ps[i];
     const spans = this.chunk(text);
-    // split the paragraph into sentence spans — contiguous slices of the
-    // same characters, so the layout/pagination does not change — and
-    // highlight the piece that is being spoken right now
-    if (text)
+    const el = $('#flow p[data-p="' + i + '"]');
+    if (el){
+      el.classList.add('tts-active');
+      // split the paragraph into sentence spans — contiguous slices of the
+      // same characters, so the layout/pagination does not change — and
+      // highlight the piece that is being spoken right now
       el.innerHTML = spans.map(p2 =>
         '<span class="tts-chunk">' + esc(text.slice(p2.s, p2.e)) + '</span>').join('');
-    const chunkEls = Array.from(el.querySelectorAll('.tts-chunk'));
+    }
+    const chunkEls = el ? Array.from(el.querySelectorAll('.tts-chunk')) : [];
     const hi = k => chunkEls.forEach((s, j) =>
       s.classList.toggle('tts-chunk-active', j === k));
     hi(0);
@@ -1690,12 +1994,9 @@ function bind(){
   $('#btn-settings-lib').addEventListener('click', () => Sheets.open('sheet-settings'));
   $('#btn-tts').addEventListener('click', () => TTS.toggle());
 
-  // --- bookmarks: tap the icon = toggle, PRESS & HOLD the icon = the list ---
-  const bmLP = longPress($('#btn-bookmark'),
-    () => Sheets.open('sheet-bookmarks'), { hold: 500 });
-  $('#btn-bookmark').addEventListener('click', () => {
-    if (!bmLP.suppressed()) Reader.toggleBookmark();
-  });
+  // --- bookmarks: ONE tap on the icon = the list; toggling lives on the
+  // page long-press below (the filled/outlined icon is the feedback) ---
+  $('#btn-bookmark').addEventListener('click', () => Sheets.open('sheet-bookmarks'));
 
   // press & hold the reading page = toggle a bookmark for this page
   const vpLP = longPress($('#viewport'), () => {
@@ -1768,13 +2069,15 @@ function bind(){
   });
 
   // --- swipe: drag the page sideways with your finger, release to turn ---
-  let sx = 0, sy = 0, dragging = false, dragBase = 0,
+  // The current page rides with the finger on #flow; the incoming page
+  // joins in on #flow2 as soon as the drag picks a direction — the layer
+  // machinery lives in Reader.dragStart/dragMove/dragEnd.
+  let sx = 0, sy = 0, dragging = false,
       lastX = 0, lastT = 0, vel = 0, swipeAt = 0;
-  const vp = $('#viewport'), swFlow = $('#flow');
+  const vp = $('#viewport');
   vp.addEventListener('touchstart', e => {
     if (!Reader.book || e.touches.length !== 1) return;
     sx = e.touches[0].clientX; sy = e.touches[0].clientY;
-    dragBase = -Reader.page * Reader.W;
     dragging = false; lastX = sx; lastT = Date.now(); vel = 0;
   }, { passive:true });
   vp.addEventListener('touchmove', e => {
@@ -1784,23 +2087,18 @@ function bind(){
     if (!dragging){
       // horizontal intent wins over the vertical hold/scroll axis
       if (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) * 1.2){
-        dragging = true;
-        swFlow.style.transition = 'none';
+        dragging = Reader.dragStart(); // false while a turn is animating
+        if (!dragging) return;
       } else return;
     }
     const now = Date.now();
     vel = (e.touches[0].clientX - lastX) / Math.max(1, now - lastT);
     lastX = e.touches[0].clientX; lastT = now;
-    let x = dragBase + dx;
-    const min = -(Reader.pages - 1) * Reader.W;
-    if (x > 0) x *= 0.3;                          // rubber-band at the ends
-    else if (x < min) x = min + (x - min) * 0.3;
-    swFlow.style.transform = 'translateX(' + x + 'px)';
+    Reader.dragMove(dx);               // rubber-band + neighbour layer follow
   }, { passive:true });
   const endDrag = e => {
     if (!dragging) return;
     dragging = false;
-    swFlow.style.transition = '';
     const cx = e.changedTouches && e.changedTouches[0]
       ? e.changedTouches[0].clientX : sx;
     const dx = cx - sx;
@@ -1809,7 +2107,7 @@ function bind(){
     if (dx < -th || vel < -0.35) target = Reader.page + 1;
     else if (dx > th || vel > 0.35) target = Reader.page - 1;
     swipeAt = Date.now();            // swallow the click that follows
-    Reader.setPage(target);          // clamped; animates or snaps back
+    Reader.dragEnd(target);          // completes the turn or springs back
   };
   vp.addEventListener('touchend', endDrag, { passive:true });
   vp.addEventListener('touchcancel', endDrag, { passive:true });

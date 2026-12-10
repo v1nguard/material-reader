@@ -27,7 +27,7 @@ A modern, lightweight Android e-book reader built with **Kotlin** and **Jetpack 
 
 ## 🌐 Web Demo
 
-Want to try the interface right away? Check out the **[Interactive Web Demo](https://github.io)** running directly in your browser.
+Try the **[Interactive Web Demo](https://github.io)** in your browser.
 
 ## 🛠 Tech Stack
 
@@ -40,7 +40,7 @@ Want to try the interface right away? Check out the **[Interactive Web Demo](htt
 ## 🚀 Getting Started
 
 ### Download APK
-Grab the latest pre-built `.apk` directly from the **[Releases](https://github.com)** page.
+Download the `.apk` from **[Releases](https://github.com)**.
 
 ### Build from Source
 1. **Clone the repository:**

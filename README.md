@@ -43,7 +43,11 @@ A modern, lightweight Android e-book reader built with **Kotlin** and **Jetpack 
 
 ## 📸 Screenshots
 
-> *Add screenshots of the Library, Reader, and TTS controls here.*
+<p align="center">
+  <img src="screenshots/settings-look.png" width="260" alt="Look & Theme Settings" />
+  &nbsp;&nbsp;&nbsp;&nbsp;
+  <img src="screenshots/settings-text.png" width="260" alt="Typography & Text Settings" />
+</p>
 
 ## 📄 License
 

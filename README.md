@@ -13,7 +13,7 @@ A modern, lightweight Android e-book reader built with **Kotlin** and **Jetpack 
 * **Built-in Text-to-Speech (TTS):** Listen to your books hands-free with an integrated TTS playback controller.
 * **Intuitive Gestures & Navigation:**
   * **Tap & Hold on Page:** Long-press anywhere on the reading page to quickly add or remove a bookmark.
-  * **Tap & Hold on Bookmark Icon:** Long-press the bookmark icon in the top bar to open the full Bookmarks sheet.
+  * **Tap on Bookmark Icon:** Tap the bookmark icon in the top bar to open the full Bookmarks sheet.
   * **Tap & Hold in Library:** Long-press any book card in your library to manage or remove it.
   * **Table of Contents:** Browse and jump between chapters smoothly via the Chapters sheet.
 

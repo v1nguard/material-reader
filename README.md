@@ -27,7 +27,7 @@ A modern, lightweight Android e-book reader built with **Kotlin** and **Jetpack 
 
 ## 🌐 Web Demo
 
-* **To install it as an app**, tap "Add to Home Screen" in Safari (iOS) or "Install App" in Chrome (Android/Desktop).
+* To install it as an app, tap "Add to Home Screen" in Safari (iOS) or "Install App" in Chrome (Android/Desktop).
 * **Browser:** Check out the **[Interactive Web Demo](https://v1nguard.github.io/material-reader/)** running directly in your browser
 * **Telegram Mini App:** Launch **[Material Reader in Telegram](https://t.me/materialreader_app_bot?startapp)** via @materialreader_app_bot
 

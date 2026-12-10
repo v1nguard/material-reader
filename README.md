@@ -25,6 +25,8 @@ A modern, lightweight Android e-book reader built with **Kotlin** and **Jetpack 
   <img src="screenshots/reader-settings.png" width="270" alt="Reader & Settings Sheet" />
 </p>
 
+## 🌐 Web Demo
+
 * **Browser:** Check out the **[Interactive Web Demo](https://v1nguard.github.io/material-reader/)** running directly in your browser
 * **Telegram Mini App:** Launch **[Material Reader in Telegram](https://t.me/materialreader_app_bot?startapp)** via @materialreader_app_bot
 

@@ -1,6 +1,8 @@
 # Material Reader
 
 [![Live Demo](https://shields.io)](https://github.io)
+img.shields.io/badge/Live_Demo-Try_in_Browser-4CAF50?style=for-the-badge
+v1nguard.github.io/material-reader/
 
 A modern, lightweight Android e-book reader built with **Kotlin** and **Jetpack Compose**, featuring Material You design, smart pagination, intuitive touch gestures, and built-in Text-to-Speech (TTS) playback.
 
@@ -40,12 +42,12 @@ Check out the **[Interactive Web Demo](https://v1nguard.github.io/material-reade
 ## 🚀 Getting Started
 
 ### Download APK
-Download the `.apk` from **[Releases](https://github.com)**.
+Download the `.apk` from **[Releases](https://github.com/v1nguard/material-reader/releases)**.
 
 ### Build from Source
 1. **Clone the repository:**
    ```bash
-   git clone https://github.com
+   git clone https://github.com/v1nguard/material-reader.git
    cd material-reader
    ```
 2. **Open in Android Studio:**

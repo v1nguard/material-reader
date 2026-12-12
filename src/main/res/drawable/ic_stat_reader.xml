@@ -1,0 +1,12 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24"
+    android:tint="#FFFFFF">
+    <!-- Open book silhouette: white/alpha only, as notification
+         small icons must be. -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M4,5c0,-0.55 0.45,-1 1,-1h5c1.1,0 2,0.9 2,2v13c0,-1.1 -0.9,-2 -2,-2H5c-0.55,0 -1,-0.45 -1,-1V5zM12,4c0,-1.1 0.9,-2 2,-2h5c0.55,0 1,0.45 1,1v11c0,0.55 -0.45,1 -1,1h-5c-1.1,0 -2,0.9 -2,2V4z" />
+</vector>

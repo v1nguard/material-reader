@@ -1,10 +1,17 @@
 package com.voicereader.ui.reader
 
+import android.Manifest
 import android.app.Activity
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.os.Build
 import android.view.WindowManager
-import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -39,11 +46,14 @@ import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FormatListNumbered
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -64,6 +74,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -98,6 +109,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import androidx.core.content.ContextCompat
 import com.voicereader.VoiceReaderApp
 import com.voicereader.data.AppSettings
 import com.voicereader.data.Bookmark
@@ -108,6 +120,8 @@ import com.voicereader.data.ReadingPosition
 import com.voicereader.data.TextColor
 import com.voicereader.parse.ParsedBook
 import com.voicereader.tts.TtsController
+import com.voicereader.tts.TtsMediaBridge
+import com.voicereader.tts.TtsMediaService
 import com.voicereader.ui.PageColors
 import com.voicereader.ui.SettingsSheet
 import com.voicereader.ui.fontFamilyFor
@@ -213,7 +227,7 @@ fun ReaderScreen(
     var playbackRequested by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var showChapters by remember { mutableStateOf(false) }
-    // the bookmark list has its own sheet (long-press the bookmark icon)
+    // the bookmark list has its own sheet (tap the bookmark icon)
     var showBookmarks by remember { mutableStateOf(false) }
     var showPlayer by remember { mutableStateOf(false) }
     // page/paragraph the user is dragging to with the bottom scrub bar
@@ -240,6 +254,34 @@ fun ReaderScreen(
     // composition, measuring or TTS follow-scrolls — a half-measured page
     // can therefore never overwrite a good save.
     var persistSeq by remember { mutableStateOf(0) }
+
+    // Android 13+: the TTS control notification needs POST_NOTIFICATIONS —
+    // asked the first time the user starts playback. Denied playback still
+    // works; the shade/lock-screen controls just stay hidden.
+    val notifyPermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { /* result ignored — playback never blocks on it */ }
+    fun ensureNotifyPermission() {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS)
+                != PackageManager.PERMISSION_GRANTED
+        ) {
+            notifyPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    // Cover art for the media notification (falls back to the app icon
+    // inside the service when null).
+    var coverBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    LaunchedEffect(meta?.coverFileName) {
+        val file = meta?.let { app.repository.coverFor(it) }
+        coverBitmap = if (file != null && file.exists()) {
+            withContext(Dispatchers.IO) { BitmapFactory.decodeFile(file.absolutePath) }
+        } else {
+            null
+        }
+    }
+
 
     val listState = rememberLazyListState()
 
@@ -691,6 +733,7 @@ fun ReaderScreen(
 
     fun startPlayback(from: Int) {
         if (parsed == null || allParagraphs.isEmpty()) return
+        ensureNotifyPermission()
         playbackRequested = true
         speakFrom(from.coerceIn(0, allParagraphs.lastIndex))
     }
@@ -739,6 +782,49 @@ fun ReaderScreen(
             tts.isPaused -> tts.resume()
             else -> startPlayback(paragraphIndex)
         }
+    }
+
+    /**
+     * Previous/Next PARAGRAPH — the in-app player bar buttons and the
+     * media notification's Skip Previous/Skip Next both land here, so the
+     * two can never disagree. The voice's own position is the base while
+     * it is active (playing or paused); when it is idle the visible
+     * paragraph is. The controller stops the utterance at once and speaks
+     * the target immediately when playing (only re-aims the position when
+     * paused), and the visible page follows: automatically by the
+     * follow-speaking effect while playing, by an explicit scroll request
+     * when paused or idle. Clamped at both ends of the book.
+     */
+    fun skipParagraph(delta: Int) {
+        val list = allParagraphs
+        if (list.isEmpty()) return
+        val running = tts.isPlaying || tts.isPaused
+        val base = if (running) tts.currentParagraph else paragraphIndex
+        val target = (base + delta).coerceIn(0, list.lastIndex)
+        if (target == base) return // already at the book's first/last paragraph
+        if (running) {
+            if (delta > 0) tts.skipToNextParagraph() else tts.skipToPreviousParagraph()
+        }
+        paragraphIndex = target
+        // while playing the follow effect flips pages for us; paused or
+        // idle it never runs, so aim the view at the new paragraph here
+        if (!tts.isPlaying) {
+            requestScroll(parsed?.paragraphCharOffsets?.getOrNull(target) ?: 0)
+        }
+        persistSeq++ // a skip is a user-driven position change → save it
+    }
+
+    /**
+     * Explicit close of the in-app voice player ("TTS bar"): stops the
+     * voice completely and dismisses the media notification. Together
+     * with leaving the reader (onDispose below) this is the ONLY place
+     * the notification is ever removed — a pause never is.
+     */
+    fun closePlayer() {
+        playbackRequested = false
+        tts.stopReading()
+        TtsMediaService.stop(context)
+        showPlayer = false
     }
 
     /** Toggles the bookmark of the CURRENT page. Returns true if one now exists. */
@@ -1097,6 +1183,65 @@ fun ReaderScreen(
         settings.voiceNames.forEach { (lang, name) -> tts.voiceNames[lang] = name }
     }
 
+    // --- media notification: two-way sync with TtsMediaService ---
+    // Compose → service: push title/chapter/progress/cover/playing and
+    // start, refresh or stop the foreground service.
+    val mediaTitle = parsed?.title ?: meta?.title ?: ""
+    val mediaChapterName = chapterDisplayName(chapter?.title ?: "", chapterIndex)
+    val mediaSubtitle = if (totalChapters > 1) {
+        "${chapterIndex + 1}/$totalChapters · $mediaChapterName"
+    } else {
+        mediaChapterName
+    }
+    val mediaProgress = if (totalChapters > 1 && allParagraphs.isNotEmpty()) {
+        "${(paragraphIndex * 100 / allParagraphs.size).coerceIn(0, 100)}%"
+    } else {
+        ""
+    }
+
+    // Service → Compose: the transport actions run on the main thread and
+    // call straight into the reader's own TTS functions.
+    SideEffect {
+        TtsMediaBridge.onPlayPause = { onPlayPause() }
+        // notification Skip Previous/Skip Next = paragraph steps, the very
+        // same path the in-app player bar buttons use
+        TtsMediaBridge.onPrevious = { skipParagraph(-1) }
+        TtsMediaBridge.onNext = { skipParagraph(1) }
+        TtsMediaBridge.onStop = {
+            // notification Stop = PAUSE IN PLACE: the utterance stops but
+            // book/chapter/paragraph all stay — Play (in the shade or in
+            // the app) resumes from this exact paragraph
+            if (tts.isPlaying) tts.pause()
+        }
+    }
+
+    LaunchedEffect(
+        tts.isPlaying, tts.isPaused, mediaTitle, mediaSubtitle,
+        mediaProgress, coverBitmap
+    ) {
+        TtsMediaBridge.title = mediaTitle
+        TtsMediaBridge.subtitle = mediaSubtitle
+        TtsMediaBridge.progress = mediaProgress
+        TtsMediaBridge.cover = coverBitmap
+        TtsMediaBridge.playing = tts.isPlaying
+        val active = tts.isPlaying || tts.isPaused
+        when {
+            // first play (or a fresh start after the in-app close) brings
+            // the foreground service up
+            active && TtsMediaBridge.service == null ->
+                TtsMediaService.start(context)
+            // already running: refresh in place — including after a pause
+            // (notification Stop) or the end of the book, where the
+            // player must STAY visible showing Play
+            TtsMediaBridge.service != null ->
+                TtsMediaService.update(context)
+            // idle and no service: nothing to show
+        }
+        // Never dismissed from here: the player survives the notification
+        // Stop (pause) and even a finished book. It is removed only by
+        // the in-app close button or when the reader closes (onDispose).
+    }
+
     // --- keep screen on while speaking ---
     val activity = context as? Activity
     DisposableEffect(tts.isPlaying) {
@@ -1110,7 +1255,13 @@ fun ReaderScreen(
     }
 
     DisposableEffect(Unit) {
-        onDispose { tts.shutdown() }
+        onDispose {
+            // leaving the reader kills the voice — the notification must
+            // go with it, and no stale callbacks may outlive the screen
+            TtsMediaBridge.clear()
+            TtsMediaService.stop(context)
+            tts.shutdown()
+        }
     }
 
     // Bookmarks are stored as (chapter, paragraph). Project them into the
@@ -1154,18 +1305,13 @@ fun ReaderScreen(
             page = page,
             textStyle = paginatedStyle,
             onClick = { onParagraphClick(i) },
-            // LONG-PRESS = toggle a bookmark for the CURRENT page — the same
-            // anchor the top-bar icon uses (TTS starts only from the top-bar
-            // play button and the player card). A tick + short toast confirm
-            // whether the bookmark was added or removed.
+            // LONG-PRESS = toggle a bookmark for the CURRENT page (TTS
+            // starts only from the top-bar play button and the player card).
+            // No toast — the tick plus the top-bar icon switching between
+            // filled and outlined is the confirmation.
             onLongClick = {
                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                val added = toggleBookmark()
-                Toast.makeText(
-                    context,
-                    if (added) "Bookmark added" else "Bookmark removed",
-                    Toast.LENGTH_SHORT
-                ).show()
+                toggleBookmark()
             }
         )
     }
@@ -1250,20 +1396,22 @@ fun ReaderScreen(
                         tts = tts,
                         settings = settings,
                         bookLang = bookLang,
-                        onPlayPause = ::onPlayPause
+                        onPlayPause = ::onPlayPause,
+                        onSkipPrevious = { skipParagraph(-1) },
+                        onSkipNext = { skipParagraph(1) },
+                        onClose = ::closePlayer
                     )
                 }
-                // tap = toggle the bookmark; LONG-PRESS = open the list
-                // (the chapters sheet opens with its bookmarks section on top)
+                // tap = open the bookmark list (the chapters sheet opens
+                // with its bookmarks section on top); the icon itself still
+                // shows whether the current page is bookmarked
                 Box(
                     modifier = Modifier
                         .size(48.dp)
-                        .combinedClickable(
+                        .clickable(
                             enabled = parsed != null,
-                            onClickLabel = "Bookmark",
-                            onLongClickLabel = "Open bookmark list",
-                            onClick = { toggleBookmark() },
-                            onLongClick = { showBookmarks = true }
+                            onClickLabel = "Open bookmark list",
+                            onClick = { showBookmarks = true }
                         ),
                     contentAlignment = Alignment.Center
                 ) {
@@ -1858,7 +2006,10 @@ private fun VoicePlayerPopup(
     tts: TtsController,
     settings: AppSettings,
     bookLang: String,
-    onPlayPause: () -> Unit
+    onPlayPause: () -> Unit,
+    onSkipPrevious: () -> Unit,
+    onSkipNext: () -> Unit,
+    onClose: () -> Unit
 ) {
     var voiceMenu by remember { mutableStateOf(false) }
     var speedMenu by remember { mutableStateOf(false) }
@@ -1912,6 +2063,18 @@ private fun VoicePlayerPopup(
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                // paragraph steps — the same path the media notification's
+                // Skip Previous/Skip Next buttons take
+                IconButton(
+                    onClick = onSkipPrevious,
+                    enabled = ttsReady,
+                    modifier = Modifier.size(48.dp)
+                ) {
+                    Icon(
+                        Icons.Filled.SkipPrevious,
+                        contentDescription = "Previous paragraph"
+                    )
+                }
                 FilledIconButton(
                     onClick = onPlayPause,
                     enabled = ttsReady,
@@ -1920,6 +2083,28 @@ private fun VoicePlayerPopup(
                     Icon(
                         if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                         contentDescription = if (isPlaying) "Pause" else "Play"
+                    )
+                }
+                IconButton(
+                    onClick = onSkipNext,
+                    enabled = ttsReady,
+                    modifier = Modifier.size(48.dp)
+                ) {
+                    Icon(
+                        Icons.Filled.SkipNext,
+                        contentDescription = "Next paragraph"
+                    )
+                }
+                // explicit close: full stop + the media notification goes
+                // (the only in-app dismissal path besides leaving the book)
+                IconButton(
+                    onClick = onClose,
+                    enabled = ttsReady,
+                    modifier = Modifier.size(48.dp)
+                ) {
+                    Icon(
+                        Icons.Filled.Close,
+                        contentDescription = "Stop reading and close player"
                     )
                 }
             }

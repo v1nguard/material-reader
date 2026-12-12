@@ -83,6 +83,30 @@ class TtsController(context: Context) : TextToSpeech.OnInitListener {
     private var lastUtteranceId: String? = null
     private var consecutiveErrors = 0
 
+    /**
+     * Mid-paragraph resume point: the char offset inside
+     * [currentParagraph] where the next speak() must start. Defaults to
+     * 0 for a freshly entered paragraph, advances via
+     * [UtteranceProgressListener.onRangeStart] while speaking, and is
+     * kept across pause/stop. It is reset only when the paragraph
+     * finishes naturally or the user steps to another paragraph.
+     */
+    var currentCharOffset by mutableStateOf(0)
+        private set
+
+    /**
+     * Offset the CURRENT utterance was started from. The engine reports
+     * [onRangeStart] positions relative to the text passed to speak() —
+     * which on a resume is only the paragraph's tail — so the
+     * paragraph-absolute position is `utteranceBaseOffset + start`.
+     */
+    private var utteranceBaseOffset = 0
+
+    /** Bumped per speak(): ids stay unique even when the very same
+     *  paragraph is re-spoken, so a late callback from a stopped
+     *  utterance can never be mistaken for this one finishing. */
+    private var utteranceSeq = 0
+
     init {
         tts = TextToSpeech(appContext, this)
     }
@@ -194,6 +218,10 @@ class TtsController(context: Context) : TextToSpeech.OnInitListener {
         isPlaying = true
         consecutiveErrors = 0
         val start = fromIndex.coerceIn(0, (items.size - 1).coerceAtLeast(0))
+        // Restarting the VERY paragraph we stopped in (pause→Play, close→Play)
+        // carries its saved mid-paragraph offset over; any other target
+        // begins that paragraph fresh.
+        if (start != currentParagraph) currentCharOffset = 0
         currentParagraph = start
         if (initialized && engineAvailable) {
             pendingSpeak = false
@@ -205,8 +233,10 @@ class TtsController(context: Context) : TextToSpeech.OnInitListener {
 
     fun pause() {
         if (!active || isPaused) return
-        // TextToSpeech has no pause(): stop playback and remember the paragraph,
-        // resume() will restart from it.
+        // TextToSpeech has no pause(): stop playback and remember the
+        // position — currentParagraph AND currentCharOffset both survive
+        // (the id is dropped first so the stop can't clear them), and
+        // resume() continues at the exact word where it stopped.
         lastUtteranceId = null
         runCatching { tts?.stop() }
         isPaused = true
@@ -218,6 +248,35 @@ class TtsController(context: Context) : TextToSpeech.OnInitListener {
         isPaused = false
         isPlaying = true
         speakFrom(currentParagraph)
+    }
+
+    /**
+     * Skips ONE paragraph forward: the current utterance is stopped at
+     * once, the new paragraph starts speaking immediately when the voice
+     * was playing — when paused (or never started) only the position
+     * moves. The index is clamped to the paragraph list, which runs
+     * straight through chapter boundaries, so a skip at the very end of
+     * the book is a no-op. Returns the paragraph now current.
+     */
+    fun skipToNextParagraph(): Int = skipParagraph(+1)
+
+    /** Like [skipToNextParagraph], one paragraph back. */
+    fun skipToPreviousParagraph(): Int = skipParagraph(-1)
+
+    private fun skipParagraph(delta: Int): Int {
+        if (paragraphs.isEmpty()) return currentParagraph
+        val wasSpeaking = active && isPlaying
+        val target = (currentParagraph + delta).coerceIn(0, paragraphs.lastIndex)
+        if (target == currentParagraph) return currentParagraph // already at an end
+        // silence the old utterance NOW and drop its id, so a late onDone
+        // from it can never advance us past the skip
+        lastUtteranceId = null
+        runCatching { tts?.stop() }
+        currentParagraph = target
+        currentCharOffset = 0 // a paragraph step starts the new one at its top
+        onParagraph?.invoke(target)
+        if (wasSpeaking) speakIndex(target) // QUEUE_FLUSH → starts right away
+        return target
     }
 
     fun stopReading() {
@@ -257,17 +316,34 @@ class TtsController(context: Context) : TextToSpeech.OnInitListener {
             finish()
             return
         }
+        // Re-speaking the paragraph we paused/stopped in → carry the saved
+        // mid-paragraph offset; entering it from anywhere else (advance,
+        // skip, another chapter/page) starts it at the top.
+        val savedOffset = if (index == currentParagraph) currentCharOffset else 0
         currentParagraph = index
         onParagraph?.invoke(index)
-        val text = paragraphs.getOrNull(index) ?: ""
-        if (text.isBlank()) {
+        val full = paragraphs.getOrNull(index) ?: ""
+        if (full.isBlank()) {
             speakFrom(index + 1)
             return
         }
-        applyVoiceFor(t, text)
+        val base = savedOffset.coerceIn(0, full.length)
+        currentCharOffset = base // the resume point from now on
+        utteranceBaseOffset = base // onRangeStart positions build on it
+        // speak ONLY the tail — the exact position where playback stopped
+        val text = full.substring(base)
+        if (text.isBlank()) {
+            // saved position sits at the very end → the paragraph is done
+            currentCharOffset = 0
+            speakFrom(index + 1)
+            return
+        }
+        applyVoiceFor(t, full) // detect language on the whole paragraph
         runCatching { t.setSpeechRate(rate) }
         runCatching { t.setPitch(pitch) }
-        val id = "para_$index"
+        // unique per attempt — a late onDone/onError from a stopped
+        // utterance must never match this one (same paragraph, new try)
+        val id = "para_${index}_${utteranceSeq++}"
         lastUtteranceId = id
         runCatching {
             t.speak(text, TextToSpeech.QUEUE_FLUSH, Bundle(), id)
@@ -306,8 +382,13 @@ class TtsController(context: Context) : TextToSpeech.OnInitListener {
     }
 
     private fun onUtteranceDone(id: String?) {
+        // A manually stopped/paused utterance nulls lastUtteranceId first,
+        // so its late onDone never gets here and never clears the offset.
         if (!active || id != lastUtteranceId) return
         consecutiveErrors = 0
+        // NATURAL completion → the paragraph was spoken to its end, so any
+        // later entry into it (or the next paragraph) starts fresh
+        currentCharOffset = 0
         speakFrom(currentParagraph + 1)
     }
 
@@ -323,6 +404,23 @@ class TtsController(context: Context) : TextToSpeech.OnInitListener {
 
     private val utteranceListener = object : UtteranceProgressListener() {
         override fun onStart(utteranceId: String?) = Unit
+
+        /**
+         * API 26+: the engine reports which chunk it is speaking right
+         * now — this is our live mid-paragraph position. `start` is
+         * relative to the text passed to speak(), which on a resume is
+         * only the paragraph's tail, so the paragraph-absolute offset is
+         * `utteranceBaseOffset + start`. Callbacks from a stopped
+         * utterance (id no longer current) are ignored — a pause must
+         * never move or clear the saved offset.
+         */
+        override fun onRangeStart(utteranceId: String?, start: Int, end: Int, frame: Int) {
+            if (utteranceId == null || utteranceId != lastUtteranceId) return
+            handler.post {
+                if (!active || utteranceId != lastUtteranceId) return@post
+                currentCharOffset = utteranceBaseOffset + start
+            }
+        }
 
         override fun onDone(utteranceId: String?) {
             handler.post { onUtteranceDone(utteranceId) }
